@@ -60,6 +60,9 @@ fn bolt11_deps() -> &'static [&'static str] {
 }
 
 fn main() {
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+
     // Compile the C file
     let mut build = Build::new();
 
@@ -124,7 +127,7 @@ fn main() {
         build.include(include_root);
 
         // static libsodium on MSVC: avoid __imp_ dllimport mismatch
-        if cfg!(target_env = "msvc") {
+        if target_env == "msvc" {
             build.define("SODIUM_STATIC", Some("1"));
         }
 
@@ -137,7 +140,7 @@ fn main() {
     }
 
     // Link Security framework on macOS
-    if !cfg!(target_os = "windows") {
+    if target_os != "windows" {
         build.files(bolt11_deps());
         build
             .flag("-Wno-sign-compare")
@@ -165,10 +168,8 @@ fn main() {
     secp256k1_build(&mut build);
 
     build.compile("libnostrdb.a");
-    build.define("SODIUM_STATIC", Some("1"));
 
     {
-        let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
         let is_windows = target_env == "msvc";
         let sodium_name = if is_windows { "libsodium" } else { "sodium" };
 
@@ -177,10 +178,7 @@ fn main() {
 
     println!("cargo:rustc-link-lib=static=nostrdb");
 
-    // Re-run the build script if any of the C files or headers change
-    for file in &["nostrdb/src/nostrdb.c", "nostrdb/src/nostrdb.h"] {
-        println!("cargo:rerun-if-changed={file}");
-    }
+    println!("cargo:rerun-if-changed=nostrdb");
 
     // Link Security framework on macOS
     if std::env::var("CARGO_CFG_TARGET_VENDOR").unwrap() == "apple" {
@@ -188,8 +186,9 @@ fn main() {
     }
 
     // windows needs advapi32 due to a call in mdb_env_setup_locks
-    #[cfg(target_os = "windows")]
-    println!("cargo:rustc-link-lib=advapi32");
+    if target_os == "windows" {
+        println!("cargo:rustc-link-lib=advapi32");
+    }
 
     //
     // We only need bindgen when we update the bindings.
@@ -206,11 +205,11 @@ fn main() {
             .generate()
             .expect("Unable to generate bindings");
 
-        #[cfg(target_os = "windows")]
-        let filename = "src/bindings_win.rs";
-
-        #[cfg(not(target_os = "windows"))]
-        let filename = "src/bindings_posix.rs";
+        let filename = if target_os == "windows" {
+            "src/bindings_win.rs"
+        } else {
+            "src/bindings_posix.rs"
+        };
 
         bindings
             .write_to_file(filename)
